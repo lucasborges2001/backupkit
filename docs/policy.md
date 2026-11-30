@@ -165,6 +165,7 @@ notifications:
 - `connection.port`: requerido para `precheck`, `backup` y `restore-test` con MySQL;
 - `connection.database`: requerido para `precheck` y `backup` con MySQL;
 - `connection.username`: requerido para `precheck`, `backup` y `restore-test` con MySQL.
+- `connection.client_family`: opcional, `mysql` (default) o `mariadb`. Selecciona explícitamente los clientes SQL sin fallback entre familias. El adapter y el engine del artefacto siguen siendo `mysql`.
 
 ### `artifact`
 
@@ -279,7 +280,7 @@ No requiere variables adicionales para validar un artefacto local.
 ## Fuera del contrato actual
 
 - validators de negocio complejos;
-- motores distintos de MySQL;
+- otros motores SQL distintos de MySQL/MariaDB;
 - baseline histórico;
 - cifrado;
 - upload externo;
@@ -292,3 +293,7 @@ No requiere variables adicionales para validar un artefacto local.
 Se rechazan múltiples sentencias, comentarios SQL y construcciones con efectos laterales o bloqueo como
 `INTO OUTFILE`, `INTO DUMPFILE`, `FOR UPDATE`, `LOCK IN SHARE MODE`, `SLEEP()` y `BENCHMARK()`.
 Las sentencias internas necesarias para crear/eliminar la base temporal siguen siendo generadas por BackupKit y no provienen de la policy.
+
+### Clientes MariaDB
+
+Para MariaDB, conservar `resource.type: mysql` y declarar `resource.connection.client_family: mariadb` en las policies de backup y restore. Los IDs genéricos `mysql_query_client` y `mysql_dump_client` de precheck se resuelven a `mariadb` y `mariadb-dump` respectivamente; no se utiliza el flag exclusivo de MySQL `--set-gtid-purged=OFF`. La selección de clientes no certifica compatibilidad de servidor, privilegios, consistencia ni aislamiento. Validar backup, importación y cleanup reales en un servidor descartable de la versión objetivo antes del uso operativo.

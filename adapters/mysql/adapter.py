@@ -17,7 +17,7 @@ from core.restore import build_restore_database_name
 from core.result import CheckResult
 from core.sql_validators import load_validators_from_policy, evaluate_validator, normalize_scalar_result, ValidatorConfigError
 from core.fs import publish_new_file
-from core.tools import resolve_tool
+from core.tools import resolve_tool, mysql_tool_id, mysql_dump_options
 
 
 def _mysql_option_value(value: object) -> str:
@@ -68,7 +68,11 @@ class MySQLAdapter:
             report.add(CheckResult('adapter.mysql.connectivity', 'ERROR', 'blocking', f'MySQL not reachable at {host}:{port}: {exc}'))
             return
 
-        mysql_bin = resolve_tool('mysql_query_client') or 'mysql'
+        tool_id = mysql_tool_id(policy, 'query')
+        mysql_bin = resolve_tool(tool_id)
+        if not mysql_bin:
+            report.add(CheckResult('adapter.mysql.client', 'ERROR', 'blocking', f'Missing required tool: {tool_id}'))
+            return
         try:
             with _mysql_defaults_file(host=host, port=port, username=username, password=password) as defaults_file:
                 cmd = [mysql_bin, f'--defaults-extra-file={defaults_file}']
@@ -104,7 +108,11 @@ class MySQLAdapter:
         password = env.get('MYSQL_PASSWORD', '')
         timestamp_slug = report.timestamp_slug
         final_path = output_dir / build_backup_basename(report.project, report.resource, timestamp_slug)
-        mysqldump_bin = resolve_tool('mysql_dump_client') or 'mysqldump'
+        tool_id = mysql_tool_id(policy, 'dump')
+        mysqldump_bin = resolve_tool(tool_id)
+        if not mysqldump_bin:
+            report.add(CheckResult('adapter.mysql.client', 'ERROR', 'blocking', f'Missing required tool: {tool_id}'))
+            return None
 
         stderr_chunks: list[bytes] = []
         dump_process = None
@@ -122,14 +130,7 @@ class MySQLAdapter:
                         dump_cmd = [
                             mysqldump_bin,
                             f'--defaults-extra-file={defaults_file}',
-                            '--single-transaction',
-                            '--quick',
-                            '--routines',
-                            '--triggers',
-                            '--events',
-                            '--hex-blob',
-                            '--no-tablespaces',
-                            '--set-gtid-purged=OFF',
+                            *mysql_dump_options(policy),
                             database,
                         ]
                         dump_process = subprocess.Popen(dump_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=os.environ.copy())
@@ -193,7 +194,11 @@ class MySQLAdapter:
         port = int(deep_get(policy, 'resource.connection.port', 3306))
         username = deep_get(policy, 'resource.connection.username')
         timeout = int(deep_get(policy, 'prechecks.connectivity_timeout_sec', 5))
-        mysql_bin = resolve_tool('mysql_query_client') or 'mysql'
+        tool_id = mysql_tool_id(policy, 'query')
+        mysql_bin = resolve_tool(tool_id)
+        if not mysql_bin:
+            report.add(CheckResult('adapter.mysql.client', 'ERROR', 'blocking', f'Missing required tool: {tool_id}'))
+            return None
         password = env.get('MYSQL_PASSWORD', '')
         restore_cfg = deep_get(policy, 'restore_test', {}) or {}
         prefix = restore_cfg.get('database_prefix', 'bkrt')

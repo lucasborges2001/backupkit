@@ -9,7 +9,7 @@ from core.config import deep_get
 from core.fs import FilesystemSafetyError, ensure_private_directory
 from core.lock import FileLock
 from core.result import CheckResult, RunReport
-from core.tools import resolve_tool
+from core.tools import resolve_tool, mysql_client_family, mysql_tool_id
 from core.sql_validators import load_validators_from_policy, validate_readonly_sql, ValidatorConfigError
 
 
@@ -53,6 +53,11 @@ def validate_required_config(config: dict, report: RunReport, command: str):
     policy = config["policy"]
     resource_type = deep_get(policy, "resource.type")
     missing = [path for path in required_paths_for_resource(resource_type, command) if deep_get(policy, path) in (None, "")]
+    if resource_type == 'mysql':
+        try:
+            mysql_client_family(policy)
+        except ValueError as exc:
+            missing.append(str(exc))
     artifact_cfg = policy.get("artifact", {})
 
     unsupported = [
@@ -147,7 +152,10 @@ def validate_tools(config: dict, report: RunReport):
     missing = []
     resolved = {}
     for tool_id in tool_ids:
-        path = resolve_tool(tool_id)
+        resolved_id = tool_id
+        if deep_get(config["policy"], "resource.type") == "mysql" and tool_id in ("mysql_query_client", "mysql_dump_client"):
+            resolved_id = mysql_tool_id(config["policy"], "query" if tool_id == "mysql_query_client" else "dump")
+        path = resolve_tool(resolved_id)
         if not path:
             missing.append(tool_id)
         else:
