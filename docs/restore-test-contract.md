@@ -205,3 +205,9 @@ Impacto:
 - asume que el dump puede restaurarse en una base recién creada;
 - DDL dependiente del entorno puede requerir adaptación futura;
 - no soporta motores distintos de MySQL.
+
+### Isolation and cleanup ownership
+
+Use a disposable, network-isolated database server with disposable credentials. A temporary database name is not a server isolation boundary: SQL dumps may contain qualified statements. Never use a production server as the restore target for a production deployment rehearsal. The caller must establish isolation externally before invoking this command.
+
+Temporary names use a validated prefix (1–16 ASCII identifier characters, starting with a letter) and a random suffix retained within the 64-character identifier limit. Cleanup runs only after CREATE DATABASE returned success in the current execution. If creation fails or its outcome is unknown, no DROP is attempted; the report remains ERROR and any ambiguous residual database requires operator reconciliation in the isolated server. Cleanup failures are blocking.

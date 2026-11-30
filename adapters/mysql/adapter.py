@@ -202,7 +202,11 @@ class MySQLAdapter:
         password = env.get('MYSQL_PASSWORD', '')
         restore_cfg = deep_get(policy, 'restore_test', {}) or {}
         prefix = restore_cfg.get('database_prefix', 'bkrt')
-        temp_database = build_restore_database_name(report.project, report.resource, prefix)
+        try:
+            temp_database = build_restore_database_name(report.project, report.resource, prefix)
+        except ValueError as exc:
+            report.add(CheckResult('adapter.mysql.restore.database_name', 'ERROR', 'blocking', str(exc)))
+            return None
         critical_tables = restore_cfg.get('critical_tables', []) or []
         smoke_queries = restore_cfg.get('smoke_queries', []) or []
         validators = []
@@ -237,12 +241,14 @@ class MySQLAdapter:
                     timeout=timeout_sec or max(10, timeout),
                 )
 
+        created_here = False
         try:
             created = run_mysql(f"CREATE DATABASE `{temp_database}`;")
             if created.returncode != 0:
                 stderr = (created.stderr or created.stdout or '').strip()
                 report.add(CheckResult('adapter.mysql.restore.create_db', 'ERROR', 'blocking', f'Failed to create temporary database {temp_database}: {stderr}'))
                 return None
+            created_here = True
             report.add(CheckResult('adapter.mysql.restore.create_db', 'OK', 'blocking', f'Temporary database created: {temp_database}', {'database': temp_database}))
 
             with tempfile.TemporaryFile() as restore_input:
@@ -330,14 +336,26 @@ class MySQLAdapter:
             }
             report.set_restore_test(restore_meta)
             return temp_database
+        except Exception as exc:
+            report.add(CheckResult('adapter.mysql.restore.execution', 'ERROR', 'blocking',
+                                   f'Restore execution failed: {type(exc).__name__}'))
+            return None
         finally:
-            cleanup = run_mysql(f"DROP DATABASE IF EXISTS `{temp_database}`;")
-            restore_meta = report.restore_test or {}
-            restore_meta['cleanup_attempted'] = True
-            restore_meta['cleanup_succeeded'] = cleanup.returncode == 0
-            report.set_restore_test(restore_meta)
-            if cleanup.returncode != 0:
-                stderr = (cleanup.stderr or cleanup.stdout or '').strip()
-                report.add(CheckResult('adapter.mysql.restore.cleanup', 'ERROR', 'blocking', f'Cleanup failed for temporary database {temp_database}: {stderr}', {'database': temp_database}))
-            else:
-                report.add(CheckResult('adapter.mysql.restore.cleanup', 'OK', 'blocking', f'Temporary database dropped: {temp_database}', {'database': temp_database}))
+            if created_here:
+                restore_meta = report.restore_test or {}
+                restore_meta['cleanup_attempted'] = True
+                restore_meta['cleanup_succeeded'] = False
+                try:
+                    cleanup = run_mysql(f"DROP DATABASE IF EXISTS `{temp_database}`;")
+                    restore_meta['cleanup_succeeded'] = cleanup.returncode == 0
+                    if cleanup.returncode != 0:
+                        report.add(CheckResult('adapter.mysql.restore.cleanup', 'ERROR', 'blocking',
+                                               'Cleanup failed for temporary database', {'database': temp_database}))
+                    else:
+                        report.add(CheckResult('adapter.mysql.restore.cleanup', 'OK', 'blocking',
+                                               'Temporary database dropped', {'database': temp_database}))
+                except Exception as exc:
+                    report.add(CheckResult('adapter.mysql.restore.cleanup', 'ERROR', 'blocking',
+                                           f'Cleanup failed: {type(exc).__name__}', {'database': temp_database}))
+                finally:
+                    report.set_restore_test(restore_meta)
