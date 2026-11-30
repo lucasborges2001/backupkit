@@ -3,8 +3,9 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
+import re
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 from core.fs import atomic_write_json
@@ -86,7 +87,29 @@ class ArtifactVerifier:
     def verify(config: dict, report, *, expected_engine: str | None = None):
         expected_project = report.project
         expected_resource = report.resource
+        artifact_cfg = config['policy'].get('artifact', {})
+        relocation = artifact_cfg.get('relocation')
+        if 'relocation' in artifact_cfg:
+            keys = {'source_path', 'source_metadata_path', 'metadata_sha256'}
+            if (expected_engine != 'mysql' or not isinstance(relocation, dict)
+                    or set(relocation) != keys
+                    or not all(isinstance(relocation[k], str) and relocation[k] for k in keys)
+                    or not re.fullmatch(r'[a-f0-9]{64}', relocation['metadata_sha256'])
+                    or not artifact_cfg.get('path') or not artifact_cfg.get('metadata_path')
+                    or not all(PurePosixPath(relocation[k]).is_absolute() or PureWindowsPath(relocation[k]).is_absolute()
+                               for k in ('source_path', 'source_metadata_path'))):
+                report.add(CheckResult('artifact.relocation', 'ERROR', 'blocking',
+                                       'Relocation requires explicit local paths, original absolute paths and sidecar SHA256'))
+                return ArtifactVerificationResult(None, None, None)
         artifact_path, metadata_path = artifact_paths_from_config(config)
+        if relocation is not None:
+            if (metadata_path is None or metadata_path.is_symlink() or not metadata_path.is_file()
+                    or sha256_file(metadata_path) != relocation['metadata_sha256']):
+                report.add(CheckResult('artifact.relocation', 'ERROR', 'blocking', 'Original sidecar SHA256 mismatch or missing'))
+                return ArtifactVerificationResult(None, None, None)
+            report.add(CheckResult('artifact.relocation', 'OK', 'blocking',
+                                   'Original sidecar SHA256 matches declared relocation',
+                                   {**relocation, 'path': str(artifact_path), 'metadata_path': str(metadata_path)}))
 
         if not artifact_path and not metadata_path:
             report.add(CheckResult(
@@ -113,6 +136,7 @@ class ArtifactVerifier:
             expected_engine=expected_engine,
             expected_project=expected_project,
             expected_resource=expected_resource,
+            relocation=relocation,
         )
 
         if metadata:
@@ -198,17 +222,19 @@ class ArtifactVerifier:
             report.add(CheckResult('artifact.sha256.match', 'ERROR', 'blocking', 'Artifact sha256 mismatch', {'expected_sha256': metadata.sha256, 'actual_sha256': actual_sha}))
 
     @staticmethod
-    def _check_metadata_consistency(report, artifact_path: Path | None, metadata_path: Path | None, metadata: ArtifactMetadata | None, *, expected_engine: str | None, expected_project: str, expected_resource: str):
+    def _check_metadata_consistency(report, artifact_path: Path | None, metadata_path: Path | None, metadata: ArtifactMetadata | None, *, expected_engine: str | None, expected_project: str, expected_resource: str, relocation: dict | None = None):
         if metadata is None:
             return
 
         issues: list[str] = []
         warnings: list[str] = []
 
-        if artifact_path and metadata.path != str(artifact_path):
-            issues.append(f'metadata.path={metadata.path} differs from artifact path {artifact_path}')
-        if metadata_path and metadata.metadata_path and metadata.metadata_path != str(metadata_path):
-            issues.append(f'metadata.metadata_path={metadata.metadata_path} differs from metadata path {metadata_path}')
+        expected_path = relocation['source_path'] if relocation is not None else str(artifact_path)
+        expected_metadata_path = relocation['source_metadata_path'] if relocation is not None else str(metadata_path)
+        if artifact_path and metadata.path != expected_path:
+            issues.append('metadata.path differs from expected artifact origin')
+        if metadata_path and (relocation is not None or metadata.metadata_path) and metadata.metadata_path != expected_metadata_path:
+            issues.append('metadata.metadata_path differs from expected sidecar origin')
         if artifact_path and not artifact_path.is_symlink() and artifact_path.is_file() and metadata.size_bytes != artifact_path.stat().st_size:
             issues.append(f'metadata.size_bytes={metadata.size_bytes} differs from actual size {artifact_path.stat().st_size}')
         if metadata.project != expected_project:

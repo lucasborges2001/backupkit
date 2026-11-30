@@ -297,3 +297,20 @@ Las sentencias internas necesarias para crear/eliminar la base temporal siguen s
 ### Clientes MariaDB
 
 Para MariaDB, conservar `resource.type: mysql` y declarar `resource.connection.client_family: mariadb` en las policies de backup y restore. Los IDs genéricos `mysql_query_client` y `mysql_dump_client` de precheck se resuelven a `mariadb` y `mariadb-dump` respectivamente; no se utiliza el flag exclusivo de MySQL `--set-gtid-purged=OFF`. La selección de clientes no certifica compatibilidad de servidor, privilegios, consistencia ni aislamiento. Validar backup, importación y cleanup reales en un servidor descartable de la versión objetivo antes del uso operativo.
+
+### Traslado de artefactos SQL (opt-in)
+
+Para `verify-artifact` y `restore-test` del adapter `mysql`, un traslado conserva los bytes originales del dump y del sidecar. Por defecto siguen exigiéndose las rutas originales. Para una copia privada a otro host, indicar ambos paths locales y:
+
+```yaml
+artifact:
+  output_dir: /private/lab
+  path: backup.sql.gz
+  metadata_path: backup.sql.gz.metadata.json
+  relocation:
+    source_path: /private/source/backup.sql.gz
+    source_metadata_path: /private/source/backup.sql.gz.metadata.json
+    metadata_sha256: "<SHA256 original del sidecar, obtenido por canal confiable>"
+```
+
+El verificador comprueba SHA256 del sidecar, rutas originales declaradas, SHA256/tamaño/gzip del dump e identidad project/resource/engine. El sidecar no se reescribe. `artifacts[]` mantiene los metadatos originales; el check `artifact.relocation` registra los paths locales y de origen y hash del sidecar. El consumidor debe exigir todos los checks OK y vincular ambos hashes al reporte original de backup, no confiar en una policy o sidecar de origen desconocido. No se permite inferir el path local a partir del sidecar remoto. Usar almacenamiento privado sin escritores concurrentes.

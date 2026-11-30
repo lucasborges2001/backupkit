@@ -75,6 +75,9 @@ def validate_required_config(config: dict, report: RunReport, command: str):
             + "; use artifact.path and artifact.metadata_path",
         ))
 
+    if 'relocation' in artifact_cfg and (resource_type != 'mysql' or command not in ('verify-artifact', 'restore-test')):
+        report.add(CheckResult('core.config.unsupported', 'ERROR', 'blocking',
+                               'artifact.relocation is supported only for SQL verify-artifact and restore-test'))
     if command in {"verify-artifact", "restore-test"} and not (artifact_cfg.get("path") or artifact_cfg.get("metadata_path")):
         missing.append("artifact.path|artifact.metadata_path")
     if command in {'precheck', 'backup', 'restore-test'} and resource_type == 'mysql':

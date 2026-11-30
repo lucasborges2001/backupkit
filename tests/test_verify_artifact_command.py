@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import hashlib
+import shutil
 import os
 import stat
 import tempfile
@@ -180,6 +182,38 @@ class VerifyArtifactCommandTests(unittest.TestCase):
         self.assertEqual(report['artifacts'][0]['metadata_path'], str(metadata_path))
         checks = {c['id']: c for c in report['phases'][0]['evidence']['checks']}
         self.assertEqual(checks['artifact.metadata.consistency']['status'], 'OK')
+
+    def test_relocated_sql_requires_original_sidecar_identity(self):
+        artifact, metadata = self._run_backup()
+        destination = self.root / 'transferred'
+        destination.mkdir(mode=0o700)
+        local_artifact = destination / artifact.name
+        local_metadata = destination / metadata.name
+        shutil.copyfile(artifact, local_artifact)
+        shutil.copyfile(metadata, local_metadata)
+        original = metadata.read_bytes()
+        self._write_verify_policy(local_artifact, local_metadata)
+        code, report = self._run_verify()
+        self.assertEqual(code, 2)
+        policy = self.verify_policy_path.read_text(encoding='utf-8')
+        relocation = (
+            f'  relocation:\n'
+            f'    source_path: {artifact}\n'
+            f'    source_metadata_path: {metadata}\n'
+            f'    metadata_sha256: {hashlib.sha256(original).hexdigest()}\n'
+        )
+        policy = policy.replace('runtime:', relocation + '\nruntime:', 1)
+        self.verify_policy_path.write_text(policy, encoding='utf-8')
+        code, report = self._run_verify()
+        self.assertEqual(code, 0)
+        self.assertEqual(report['artifacts'][0]['path'], str(artifact))
+        self.assertEqual(local_metadata.read_bytes(), original)
+        checks = {c['id']: c for c in report['phases'][0]['evidence']['checks']}
+        self.assertEqual(checks['artifact.relocation']['status'], 'OK')
+        self.assertEqual(checks['artifact.sha256.match']['status'], 'OK')
+        local_metadata.write_bytes(original + b' ')
+        code, report = self._run_verify()
+        self.assertEqual(code, 2)
 
     def test_verify_artifact_detects_sha_mismatch(self):
         artifact_path, metadata_path = self._run_backup()
